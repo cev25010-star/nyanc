@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="ko" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>냥코대전쟁 - 난이도 업데이트</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    .game-font { font-family: 'Black Han Sans', sans-serif; }
+    .ui-font { font-family: 'Noto Sans KR', sans-serif; }
+    
+    @keyframes walk { 0%, 100% { transform: translateY(0) scaleX(var(--dir, 1)); } 50% { transform: translateY(-3px) scaleX(var(--dir, 1)); } }
+    @keyframes attack { 0% { transform: scaleX(var(--dir, 1)) rotate(0deg); } 25% { transform: scaleX(var(--dir, 1)) rotate(-15deg); } 50% { transform: scaleX(var(--dir, 1)) rotate(15deg); } 100% { transform: scaleX(var(--dir, 1)) rotate(0deg); } }
+    @keyframes hit { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(2) saturate(0); } }
+    @keyframes spawn { 0% { transform: scale(0); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+    @keyframes death { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: translateY(-20px) rotate(20deg); } }
+
+    .unit.walking { animation: walk 0.4s ease-in-out infinite; }
+    .unit.attacking { animation: attack 0.3s ease-in-out; }
+    .unit.hit { animation: hit 0.1s ease-out; }
+    .unit.spawning { animation: spawn 0.3s ease-out forwards; }
+    .unit.dying { animation: death 0.5s ease-out forwards; }
+    
+    .cat-btn { transition: all 0.1s ease; position: relative; overflow: hidden; }
+    .cat-btn:disabled { filter: grayscale(1); opacity: 0.7; }
+    .cooldown-overlay { position: absolute; bottom: 0; left: 0; right: 0; background: rgba(0,0,0,0.6); height: 0%; }
+    .grass { background: linear-gradient(to top, #4a7c23, #5d9c2a); }
+    .sky { background: linear-gradient(to bottom, #87CEEB, #E0F4FF); }
+    
+    .diff-btn { transition: transform 0.2s; }
+    .diff-btn:hover { transform: scale(1.05); }
+  </style>
+</head>
+<body class="h-full ui-font">
+  <div id="app" class="h-full flex flex-col">
+    <div id="start-screen" class="h-full flex flex-col items-center justify-center sky relative">
+      <h1 class="game-font text-7xl text-orange-500 mb-2" style="text-shadow: 4px 4px 0 #c2410c;">냥코대전쟁</h1>
+      <p class="text-xl mb-10 font-bold text-orange-900">난이도를 선택하여 전쟁을 시작하세요!</p>
+      
+      <div class="flex flex-col gap-4 w-64">
+        <button onclick="startGame('easy')" class="diff-btn bg-green-500 text-white py-4 rounded-2xl text-2xl game-font shadow-lg">쉬움 (산책)</button>
+        <button onclick="startGame('normal')" class="diff-btn bg-blue-500 text-white py-4 rounded-2xl text-2xl game-font shadow-lg">보통 (전쟁)</button>
+        <button onclick="startGame('hard')" class="diff-btn bg-red-600 text-white py-4 rounded-2xl text-2xl game-font shadow-lg">지옥 (생존)</button>
+      </div>
+    </div>
+
+    <div id="game-screen" class="h-full flex-col hidden">
+      <div class="bg-gray-800 text-white p-3 flex justify-between items-center">
+        <div class="flex gap-4 items-center">
+          <span class="text-yellow-400 font-bold text-xl">💰 <span id="money">200</span></span>
+          <span id="diff-badge" class="px-2 py-1 rounded text-xs font-bold uppercase"></span>
+          <span class="bg-red-600 px-2 py-1 rounded text-sm font-bold">WAVE <span id="wave">1</span></span>
+        </div>
+        <button onclick="showPauseMenu()" class="text-sm bg-gray-600 px-3 py-1 rounded">⏸ 일시정지</button>
+      </div>
+
+      <div class="flex-1 relative sky overflow-hidden">
+        <div class="absolute bottom-20 left-4 flex flex-col items-center">
+          <div class="text-5xl">🏠</div>
+          <div class="w-20 bg-gray-300 h-2 mt-2 rounded-full overflow-hidden">
+            <div id="player-base-hp" class="bg-green-500 h-full transition-all" style="width:100%"></div>
+          </div>
+        </div>
+        <div class="absolute bottom-20 right-4 flex flex-col items-center">
+          <div class="text-5xl">🏯</div>
+          <div class="w-20 bg-gray-300 h-2 mt-2 rounded-full overflow-hidden">
+            <div id="enemy-base-hp" class="bg-red-500 h-full transition-all" style="width:100%"></div>
+          </div>
+        </div>
+
+        <div id="battlefield" class="absolute bottom-20 left-0 right-0 h-24"></div>
+        <div class="absolute bottom-0 left-0 right-0 h-20 grass"></div>
+      </div>
+
+      <div class="bg-amber-900 p-3">
+        <div id="cat-buttons" class="flex gap-2 justify-center overflow-x-auto"></div>
+      </div>
+    </div>
+
+    <div id="modal" class="fixed inset-0 bg-black/70 hidden flex-col items-center justify-center z-50">
+        <div class="bg-white p-8 rounded-2xl text-center">
+            <h2 id="modal-title" class="game-font text-4xl mb-4"></h2>
+            <p id="modal-msg" class="mb-6"></p>
+            <button onclick="restartGame()" class="bg-orange-500 text-white px-6 py-2 rounded-xl font-bold">메인으로</button>
+        </div>
+    </div>
+  </div>
+
+  <script>
+    const CAT_TYPES = [
+      { id: 'basic', name: '기본냥', emoji: '🐱', cost: 50, hp: 120, atk: 30, speed: 1.2, range: 35, cooldown: 2000, atkSpeed: 800 },
+      { id: 'wall', name: '벽냥', emoji: '🧱', cost: 70, hp: 700, atk: 5, speed: 0.7, range: 25, cooldown: 6000, atkSpeed: 1500 },
+      { id: 'tank', name: '탱크냥', emoji: '🐯', cost: 150, hp: 450, atk: 40, speed: 0.9, range: 30, cooldown: 5000, atkSpeed: 1200 },
+      { id: 'bird', name: '날개냥', emoji: '🕊️', cost: 100, hp: 80, atk: 60, speed: 2.8, range: 30, cooldown: 4500, atkSpeed: 400 },
+      { id: 'range', name: '궁수냥', emoji: '🏹', cost: 130, hp: 80, atk: 45, speed: 1.0, range: 120, cooldown: 4000, atkSpeed: 1000 },
+      { id: 'valk', name: '발키리', emoji: '✨', cost: 400, hp: 600, atk: 150, speed: 1.6, range: 70, cooldown: 15000, atkSpeed: 1500 }
+    ];
+
+    const ENEMY_TYPES = [
+      { id: 'e1', name: '졸개', emoji: '👹', hp: 120, atk: 15, speed: 0.9, range: 30, atkSpeed: 1000 },
+      { id: 'e2', name: '돌격', emoji: '👺', hp: 80, atk: 25, speed: 2.2, range: 25, atkSpeed: 700 },
+      { id: 'e3', name: '중갑', emoji: '👾', hp: 350, atk: 45, speed: 0.6, range: 35, atkSpeed: 1500 },
+      { id: 'boss', name: '대마왕', emoji: '🐲', hp: 8000, atk: 250, speed: 0.4, range: 70, atkSpeed: 2500, isBoss: true }
+    ];
+
+    // 난이도별 설정값
+    const DIFFICULTY_SETTINGS = {
+        easy: { label: '쉬움', color: 'bg-green-500', enemyStatMult: 0.7, spawnRate: 1.5, moneyMult: 1.5, squadMax: 1 },
+        normal: { label: '보통', color: 'bg-blue-500', enemyStatMult: 1.1, spawnRate: 1.0, moneyMult: 1.0, squadMax: 2 },
+        hard: { label: '지옥', color: 'bg-red-600', enemyStatMult: 1.6, spawnRate: 0.7, moneyMult: 0.8, squadMax: 4 }
+    };
+
+    let state = {
+      money: 200, wave: 1, pBaseHp: 1000, eBaseHp: 1000,
+      units: [], enemies: [], cooldowns: {},
+      isPaused: false, isOver: false, lastUpdate: 0,
+      spawnTimer: 0, moneyTimer: 0,
+      bossWaveTriggered: false,
+      diff: 'normal' // 기본값
+    };
+
+    let animId;
+    let idCounter = 0;
+
+    function startGame(diffKey) {
+      const settings = DIFFICULTY_SETTINGS[diffKey];
+      state = { 
+        money: diffKey === 'easy' ? 300 : 200, 
+        wave: 1, pBaseHp: 1000, eBaseHp: 1000, 
+        units: [], enemies: [], cooldowns: {}, 
+        isPaused: false, isOver: false, lastUpdate: Date.now(), 
+        spawnTimer: 0, moneyTimer: 0, 
+        bossWaveTriggered: false,
+        diff: diffKey
+      };
+
+      // UI 설정
+      const badge = document.getElementById('diff-badge');
+      badge.innerText = settings.label;
+      badge.className = `px-2 py-1 rounded text-xs font-bold uppercase ${settings.color}`;
+
+      document.getElementById('battlefield').innerHTML = '';
+      initButtons();
+      showScreen('game-screen');
+      loop();
+    }
+
+    function initButtons() {
+      const container = document.getElementById('cat-buttons');
+      container.innerHTML = '';
+      CAT_TYPES.forEach(cat => {
+        const btn = document.createElement('button');
+        btn.id = `btn-${cat.id}`;
+        btn.className = 'cat-btn bg-white p-2 rounded-xl flex flex-col items-center min-w-[70px] shadow-lg border-2 border-amber-600';
+        btn.onclick = () => spawnCat(cat);
+        btn.innerHTML = `<span class="text-2xl">${cat.emoji}</span><span class="text-[10px] font-bold">${cat.name}</span><span class="text-xs text-orange-600">💰${cat.cost}</span><div class="cooldown-overlay" id="cd-${cat.id}"></div>`;
+        container.appendChild(btn);
+      });
+    }
+
+    function spawnCat(type) {
+      if(state.money < type.cost || (state.cooldowns[type.id] > Date.now())) return;
+      state.money -= type.cost;
+      state.cooldowns[type.id] = Date.now() + type.cooldown;
+      const unit = { ...type, id: ++idCounter, x: 60, curHp: type.hp, isE: false, lastAtk: 0, state: 'walking' };
+      state.units.push(unit);
+      renderUnit(unit);
+    }
+
+    function spawnEnemy() {
+      const settings = DIFFICULTY_SETTINGS[state.diff];
+      const isBossWave = state.wave % 5 === 0;
+      let type;
+      
+      if(isBossWave && !state.enemies.some(e => e.isBoss)) {
+        type = ENEMY_TYPES.find(t => t.isBoss);
+      } else {
+        const idx = Math.floor(Math.random() * (ENEMY_TYPES.length - 1));
+        type = ENEMY_TYPES[idx];
+      }
+
+      // 난이도 배율 + 웨이브 배율 적용
+      const mult = settings.enemyStatMult * (1 + (state.wave - 1) * 0.3);
+      const unit = { 
+          ...type, id: ++idCounter, x: window.innerWidth - 80, 
+          curHp: Math.floor(type.hp * mult), maxHp: Math.floor(type.hp * mult), 
+          atk: Math.floor(type.atk * mult), isE: true, lastAtk: 0, state: 'walking' 
+      };
+      state.enemies.push(unit);
+      renderUnit(unit);
+    }
+
+    function loop() {
+      if(state.isOver) return;
+      const now = Date.now();
+      const dt = (now - state.lastUpdate) / 1000;
+      state.lastUpdate = now;
+      const settings = DIFFICULTY_SETTINGS[state.diff];
+
+      if(!state.isPaused) {
+        // 돈 수급 (난이도 영향)
+        state.moneyTimer += dt;
+        if(state.moneyTimer >= 1) { 
+            state.money += (10 + (state.wave * 2)) * settings.moneyMult; 
+            state.moneyTimer = 0; 
+        }
+
+        // 적 스폰 로직 (난이도 영향)
+        state.spawnTimer += dt;
+        const baseInterval = Math.max(0.8, 4 - state.wave * 0.4);
+        if(state.spawnTimer >= baseInterval * settings.spawnRate) { 
+            // 난이도에 따라 한 번에 나오는 적 수 조절
+            const squadSize = Math.floor(Math.random() * settings.squadMax) + 1;
+            for(let i=0; i<squadSize; i++) {
+                setTimeout(() => { if(!state.isOver) spawnEnemy(); }, i * 300);
+            }
+            state.spawnTimer = 0; 
+        }
+
+        updateUnits(state.units, state.enemies, 1, dt, now);
+        updateUnits(state.enemies, state.units, -1, dt, now);
+
+        if(state.pBaseHp <= 0) endGame("패배...", "아군 기지가 파괴되었습니다.");
+        
+        // 기지 방어 시스템 (난이도가 높을수록 더 많이 나옴)
+        const currentMaxEBaseHp = 1000 + (state.wave * 200);
+        if(state.eBaseHp < currentMaxEBaseHp * 0.3 && !state.bossWaveTriggered) {
+            const defenseCount = state.diff === 'hard' ? 6 : 3;
+            for(let i=0; i<defenseCount; i++) setTimeout(() => spawnEnemy(), i * 400);
+            state.bossWaveTriggered = true;
+        }
+
+        if(state.eBaseHp <= 0) {
+            state.wave++;
+            state.eBaseHp = 1000 + (state.wave * 200);
+            state.money += 300 / settings.enemyStatMult; // 하드일수록 보너스 적음
+            state.bossWaveTriggered = false;
+        }
+      }
+
+      updateUI();
+      animId = requestAnimationFrame(loop);
+    }
+
+    function renderUnit(u) {
+      const div = document.createElement('div');
+      div.id = `u-${u.id}`;
+      div.className = `unit absolute bottom-0 flex flex-col items-center spawning ${u.isBoss ? 'z-10' : ''}`;
+      div.style.left = u.x + 'px';
+      div.style.setProperty('--dir', u.isE ? -1 : 1);
+      
+      const scale = u.isBoss ? 'scale(2.5)' : 'scale(1)';
+      div.innerHTML = `
+        <div class="w-8 h-1 bg-gray-400 rounded-full mb-1 ${u.isBoss ? 'w-16' : ''}">
+          <div class="hp-bar h-full ${u.isE ? 'bg-red-500' : 'bg-green-500'} transition-all" style="width:100%"></div>
+        </div>
+        <span class="text-3xl select-none" style="transform:${scale}">${u.emoji}</span>
+      `;
+      document.getElementById('battlefield').appendChild(div);
+      setTimeout(() => div.classList.remove('spawning'), 300);
+    }
+
+    function updateUnits(mine, yours, dir, dt, now) {
+      mine.forEach(u => {
+        let target = null;
+        let minDist = Infinity;
+        yours.forEach(y => {
+          let d = Math.abs(u.x - y.x);
+          if(d < minDist) { minDist = d; target = y; }
+        });
+
+        const baseDist = u.isE ? u.x - 60 : (window.innerWidth - 80) - u.x;
+
+        if(minDist <= u.range) {
+          u.state = 'attacking';
+          if(now - u.lastAtk >= u.atkSpeed) {
+            target.curHp -= u.atk;
+            u.lastAtk = now;
+            showAtkEffect(target);
+          }
+        } else if(baseDist <= u.range) {
+          u.state = 'attacking';
+          if(now - u.lastAtk >= u.atkSpeed) {
+            if(u.isE) state.pBaseHp -= u.atk; else state.eBaseHp -= u.atk;
+            u.lastAtk = now;
+          }
+        } else {
+          u.state = 'walking';
+          u.x += u.speed * dt * 60 * dir;
+        }
+
+        const el = document.getElementById(`u-${u.id}`);
+        if(el) {
+          el.style.left = u.x + 'px';
+          el.querySelector('.hp-bar').style.width = (u.curHp / (u.maxHp || u.hp) * 100) + '%';
+          el.classList.toggle('walking', u.state === 'walking');
+          el.classList.toggle('attacking', u.state === 'attacking');
+        }
+      });
+
+      mine.forEach((u, i) => {
+        if(u.curHp <= 0) {
+          const el = document.getElementById(`u-${u.id}`);
+          if(el) { el.classList.add('dying'); setTimeout(() => el.remove(), 500); }
+          if(u.isE) state.money += (u.isBoss ? 500 : 40);
+          mine.splice(i, 1);
+        }
+      });
+    }
+
+    function showAtkEffect(target) {
+        const el = document.getElementById(`u-${target.id}`);
+        if(el) { el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 100); }
+    }
+
+    function updateUI() {
+      document.getElementById('money').innerText = Math.floor(state.money);
+      document.getElementById('wave').innerText = state.wave;
+      document.getElementById('player-base-hp').style.width = (state.pBaseHp / 10).toFixed(0) + '%';
+      document.getElementById('enemy-base-hp').style.width = (state.eBaseHp / (1000 + state.wave * 200) * 100).toFixed(0) + '%';
+
+      CAT_TYPES.forEach(cat => {
+        const btn = document.getElementById(`btn-${cat.id}`);
+        const cdOverlay = document.getElementById(`cd-${cat.id}`);
+        const remain = state.cooldowns[cat.id] - Date.now();
+        const percent = Math.max(0, (remain / cat.cooldown) * 100);
+        cdOverlay.style.height = percent + '%';
+        btn.disabled = state.money < cat.cost || remain > 0;
+      });
+    }
+
+    function showScreen(id) {
+      document.getElementById('start-screen').classList.add('hidden');
+      document.getElementById('game-screen').classList.add('hidden');
+      document.getElementById(id).classList.remove('hidden');
+      if(id === 'game-screen') document.getElementById(id).style.display = 'flex';
+    }
+
+    function endGame(title, msg) {
+      state.isOver = true;
+      document.getElementById('modal').classList.remove('hidden');
+      document.getElementById('modal').style.display = 'flex';
+      document.getElementById('modal-title').innerText = title;
+      document.getElementById('modal-msg').innerText = msg;
+    }
+
+    function restartGame() {
+      location.reload();
+    }
+
+    function showPauseMenu() {
+        state.isPaused = !state.isPaused;
+        if(state.isPaused) {
+            document.getElementById('modal').classList.remove('hidden');
+            document.getElementById('modal').style.display = 'flex';
+            document.getElementById('modal-title').innerText = "일시정지";
+            document.getElementById('modal-msg').innerText = "잠시 휴식 중...";
+        } else {
+            document.getElementById('modal').classList.add('hidden');
+            document.getElementById('modal').style.display = 'none';
+        }
+    }
+  </script>
+</body>
+</html>
